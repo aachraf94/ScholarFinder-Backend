@@ -1,78 +1,165 @@
-from rest_framework import viewsets, permissions
+from rest_framework import viewsets, permissions, status
 from rest_framework.response import Response
+from django.shortcuts import get_object_or_404
+from django.db import IntegrityError
 from .models import ArticleFavoris
-from .serializers import ArticleFavorisSerializer
+from .serializers import (
+    ArticleFavorisSerializer, 
+    ArticleFavorisReadSerializer, 
+    ArticleFavorisCreateSerializer
+)
 from Articles.models import Article
 from Authentication.models import User
-from .CustomPermissions import IsAuth,IsAdmin,IsModerator
-from rest_framework.permissions import AllowAny , IsAuthenticated
+from .CustomPermissions import IsAuth, IsAdmin, IsModerator
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from Articles.serializers import ArticleSerializer
-from django.shortcuts import get_object_or_404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
+import logging
+
+logger = logging.getLogger(__name__)
+
+
 class ArticleFavorisViewSet(viewsets.ModelViewSet):
-    queryset = ArticleFavoris.objects.all()
     serializer_class = ArticleFavorisSerializer
     permission_classes = [IsAuthenticated]
     
-    @swagger_auto_schema(
-        operation_description="Get all articles in favorites , le id d'un utilisateur n'est pas specifier dans les parametres car on utilise le token d'authentification pour recuperer l'utilisateur",
-        responses={200: ArticleSerializer(many=True)}
-    )
-    def list(self, request, *args, **kwargs):
-        user_id = request.user.id
-        favorite_articles = ArticleFavoris.objects.filter(user=user_id)
-        articles = [fav.article for fav in favorite_articles]
-        serializer = ArticleSerializer(articles, many=True)
-        return Response(serializer.data)
+    def get_queryset(self):
+        """Filter favorites by current user"""
+        return ArticleFavoris.objects.filter(user=self.request.user).select_related('article', 'user')
+    
+    def get_serializer_class(self):
+        """Use different serializers for different actions"""
+        if self.action == 'list' or self.action == 'retrieve':
+            return ArticleFavorisReadSerializer
+        elif self.action == 'create':
+            return ArticleFavorisCreateSerializer
+        return ArticleFavorisSerializer
     
     @swagger_auto_schema(
-        request_body=openapi.Schema(
-            type=openapi.TYPE_OBJECT,
-            properties={
-                'article_id': openapi.Schema(type=openapi.TYPE_INTEGER, description='The ID of the article to be added to favorites.'),
-            },
-            required=['article_id'],
-        ),
-        operation_description="Ajouter un article au favorites , le id d'un utilisateur n'est pas specifier dans les parametres car on utilise le token d'authentification pour recuperer l'utilisateur",
-
+        operation_description="Get all articles in favorites. User ID is retrieved from authentication token.",
         responses={
-            200: openapi.Response('Article added to favorites successfully.'),
-            400: openapi.Response('Article is not validated.'),
-            500: openapi.Response('internal server error.'),
+            200: ArticleFavorisReadSerializer(many=True),
+            401: "Unauthorized",
+            500: "Internal server error"
+        }
+    )
+    def list(self, request, *args, **kwargs):
+        try:
+            # Check user type
+            if hasattr(request.user, 'user_type') and request.user.user_type != 'User':
+                return Response(
+                    {'error': 'Only regular users can access favorites.'}, 
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            
+            queryset = self.get_queryset()
+            serializer = self.get_serializer(queryset, many=True)
+            
+            logger.info(f"User {request.user.username} retrieved {len(serializer.data)} favorite articles")
+            return Response(serializer.data, status=status.HTTP_200_OK)
+            
+        except Exception as e:
+            logger.error(f"Error retrieving favorites for user {request.user.username}: {str(e)}")
+            return Response(
+                {'error': 'Internal server error'}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+    
+    @swagger_auto_schema(
+        request_body=ArticleFavorisCreateSerializer,
+        operation_description="Add an article to favorites. User ID is retrieved from authentication token.",
+        responses={
+            201: openapi.Response('Article added to favorites successfully.'),
+            400: openapi.Response('Bad request - validation error.'),
+            403: openapi.Response('Forbidden - user type not allowed.'),
+            404: openapi.Response('Article not found.'),
+            409: openapi.Response('Article already in favorites.'),
+            500: openapi.Response('Internal server error.'),
         }
     )
     def create(self, request, *args, **kwargs):
         try:
-            user_id = request.user.id
-            user = get_object_or_404(User,id=user_id)
-            if user.user_type != 'User':
-                return Response({'detail': 'Only users can add articles to favorites.'}, status=400)
-            article_id =  request.data.get('article_id')
-            article = get_object_or_404(Article, id=article_id)
-
-            if not article.is_validated:
-                return Response({'detail': 'Article is not validated.'}, status=400)
-
-            if ArticleFavoris.objects.filter(user=user,article=article).exists():
-                return Response({'detail': 'article is already in favorites.'}, status=400)
-
-            ArticleFavoris.objects.create(user=user,article=article)
-
-            return Response({'detail': 'Article added to favorites successfully.'}, status=201)
+            # Check user type
+            if hasattr(request.user, 'user_type') and request.user.user_type != 'User':
+                return Response(
+                    {'error': 'Only regular users can add articles to favorites.'}, 
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            
+            serializer = self.get_serializer(data=request.data)
+            if serializer.is_valid():
+                try:
+                    favorite = serializer.save()
+                    logger.info(f"User {request.user.username} added article {favorite.article.id} to favorites")
+                    return Response(
+                        {'message': 'Article added to favorites successfully.'}, 
+                        status=status.HTTP_201_CREATED
+                    )
+                except IntegrityError:
+                    return Response(
+                        {'error': 'Article is already in favorites.'}, 
+                        status=status.HTTP_409_CONFLICT
+                    )
+            else:
+                return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                
         except Exception as e:
-            print(e)
-            return Response({'detail': 'internal server error.'}, status=500)
+            logger.error(f"Error adding article to favorites for user {request.user.username}: {str(e)}")
+            return Response(
+                {'error': 'Internal server error'}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
-
+    @swagger_auto_schema(
+        operation_description="Remove an article from favorites by article ID.",
+        responses={
+            204: "Article removed from favorites successfully.",
+            403: "Forbidden - user type not allowed.",
+            404: "Article not found in favorites.",
+            500: "Internal server error."
+        }
+    )
     def destroy(self, request, *args, **kwargs):
-        user_id = request.user.id
-        article_id = kwargs.get('pk')
         try:
-            article_favoris = ArticleFavoris.objects.get(user=user_id,article=article_id)
-        except ArticleFavoris.DoesNotExist:
-            return Response({'detail': 'Article not found in favorites.'}, status=404)
+            # Check user type
+            if hasattr(request.user, 'user_type') and request.user.user_type != 'User':
+                return Response(
+                    {'error': 'Only regular users can remove articles from favorites.'}, 
+                    status=status.HTTP_403_FORBIDDEN
+                )
+            
+            article_id = kwargs.get('pk')
+            try:
+                favorite = ArticleFavoris.objects.get(user=request.user, article_id=article_id)
+                favorite.delete()
+                logger.info(f"User {request.user.username} removed article {article_id} from favorites")
+                return Response(
+                    {'message': 'Article removed from favorites successfully.'}, 
+                    status=status.HTTP_204_NO_CONTENT
+                )
+            except ArticleFavoris.DoesNotExist:
+                return Response(
+                    {'error': 'Article not found in favorites.'}, 
+                    status=status.HTTP_404_NOT_FOUND
+                )
+                
+        except Exception as e:
+            logger.error(f"Error removing article from favorites for user {request.user.username}: {str(e)}")
+            return Response(
+                {'error': 'Internal server error'}, 
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
-        article_favoris.delete()
-
-        return Response({'detail': 'Article removed from favorites successfully.'}, status=204)
+    # Disable unused actions
+    def update(self, request, *args, **kwargs):
+        return Response(
+            {'error': 'Method not allowed'}, 
+            status=status.HTTP_405_METHOD_NOT_ALLOWED
+        )
+    
+    def partial_update(self, request, *args, **kwargs):
+        return Response(
+            {'error': 'Method not allowed'}, 
+            status=status.HTTP_405_METHOD_NOT_ALLOWED
+        )
