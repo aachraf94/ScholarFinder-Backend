@@ -1,7 +1,6 @@
 from django.urls import path
-
 from .views import SearchArticles
 
 urlpatterns = [
-    path("<str:query>/", SearchArticles.as_view()),
+    path("<str:query>/", SearchArticles.as_view(), name="search-articles"),
 ]

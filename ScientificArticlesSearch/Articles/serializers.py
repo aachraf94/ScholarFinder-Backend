@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from django.db import transaction
 from .models import Article, MotCle, Institution, ReferenceBibliographique, Auteur
 
 
@@ -29,68 +30,97 @@ class AuteurSerializer(serializers.ModelSerializer):
 
 
 class ArticleSerializer(serializers.ModelSerializer):
-    mot_cles = MotCleSerializer(many=True)
-    auteurs = AuteurSerializer(many=True)
-    references_bibliographique = ReferenceBibliographiqueSerializer(many=True)
+    mot_cles = MotCleSerializer(many=True, required=False)
+    auteurs = AuteurSerializer(many=True, required=False)
+    references_bibliographique = ReferenceBibliographiqueSerializer(many=True, required=False)
 
     class Meta:
         model = Article
         fields = "__all__"
     
+    @transaction.atomic
     def create(self, validated_data):
-        mot_cles = validated_data.pop('mot_cles',[])
-        auteurs = validated_data.pop('auteurs',[])
-        references_bibliographique = validated_data.pop('references_bibliographique',[])
-        article_instance = None
-        try:
-            article_instance = Article.objects.create(**validated_data)
-        except Exception as e:
-            print(f"error:",e)
-
-        for mot_cle in mot_cles:
-            mot_cle_instance = MotCle.objects.create(**mot_cle,article=article_instance)
-            article_instance.mot_cles.add(mot_cle_instance)
-            
-        for auteur in auteurs:
-            institutions = auteur.pop('institutions',[])
-            auteur_instance = Auteur.objects.create(**auteur,article=article_instance)
-
-            for institution in institutions:
-                institution_instance = Institution.objects.create(**institution,auteur=auteur_instance)
-                auteur_instance.institutions.add(institution_instance)
-            article_instance.auteurs.add(auteur_instance)
+        mot_cles_data = validated_data.pop('mot_cles', [])
+        auteurs_data = validated_data.pop('auteurs', [])
+        references_data = validated_data.pop('references_bibliographique', [])
         
-        for reference_bibliographique in references_bibliographique:
-            reference_bibliographique_instance = ReferenceBibliographique.objects.create(**reference_bibliographique,article=article_instance)
-            article_instance.references_bibliographique.add(reference_bibliographique_instance)
-        article_instance.save()
+        # Create article instance
+        article_instance = Article.objects.create(**validated_data)
+        
+        # Handle keywords - get or create to avoid duplicates
+        for mot_cle_data in mot_cles_data:
+            mot_cle, created = MotCle.objects.get_or_create(
+                text=mot_cle_data['text']
+            )
+            article_instance.mot_cles.add(mot_cle)
+            
+        # Handle authors and their institutions
+        for auteur_data in auteurs_data:
+            institutions_data = auteur_data.pop('institutions', [])
+            
+            # Get or create author
+            auteur, created = Auteur.objects.get_or_create(
+                nom=auteur_data['nom']
+            )
+            
+            # Handle institutions for this author
+            for institution_data in institutions_data:
+                institution, created = Institution.objects.get_or_create(
+                    nom=institution_data['nom']
+                )
+                auteur.institutions.add(institution)
+            
+            article_instance.auteurs.add(auteur)
+        
+        # Handle references
+        for reference_data in references_data:
+            reference, created = ReferenceBibliographique.objects.get_or_create(
+                nom=reference_data['nom']
+            )
+            article_instance.references_bibliographique.add(reference)
+        
         return article_instance
     
+    @transaction.atomic
     def update(self, instance, validated_data):
-        mot_cles = validated_data.pop('mot_cles',[])
-        auteurs = validated_data.pop('auteurs',[])
-        references_bibliographique = validated_data.pop('references_bibliographique',[])
-        instance.titre = validated_data.get('titre',instance.titre)
-        instance.resume = validated_data.get('resume',instance.resume)
-        instance.text_integral = validated_data.get('text_integral',instance.text_integral)
-        instance.url = validated_data.get('url',instance.url)
-        instance.date_de_publication = validated_data.get('date_de_publication',instance.date_de_publication)
+        mot_cles_data = validated_data.pop('mot_cles', [])
+        auteurs_data = validated_data.pop('auteurs', [])
+        references_data = validated_data.pop('references_bibliographique', [])
+        
+        # Update basic fields
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
         instance.save()
         
-        for mot_cle in mot_cles:
-            mot_cle_instance = MotCle.objects.create(**mot_cle,article=instance)
-            instance.mot_cles.add(mot_cle_instance)
-            
-        for auteur in auteurs:
-            institutions = auteur.pop('institutions',[])
-            auteur_instance = Auteur.objects.create(**auteur,article=instance)
-            for institution in institutions:
-                institution_instance = Institution.objects.create(**institution,auteur=auteur_instance)
-                auteur_instance.institutions.add(institution_instance)
-            instance.auteurs.add(auteur_instance)
+        # Clear existing relationships if new data is provided
+        if mot_cles_data:
+            instance.mot_cles.clear()
+            for mot_cle_data in mot_cles_data:
+                mot_cle, created = MotCle.objects.get_or_create(
+                    text=mot_cle_data['text']
+                )
+                instance.mot_cles.add(mot_cle)
         
-        for reference_bibliographique in references_bibliographique:
-            reference_bibliographique_instance = ReferenceBibliographique.objects.create(**reference_bibliographique,article=instance)
-            instance.references_bibliographique.add(reference_bibliographique_instance)
-        instance.save()
+        if auteurs_data:
+            instance.auteurs.clear()
+            for auteur_data in auteurs_data:
+                institutions_data = auteur_data.pop('institutions', [])
+                auteur, created = Auteur.objects.get_or_create(
+                    nom=auteur_data['nom']
+                )
+                for institution_data in institutions_data:
+                    institution, created = Institution.objects.get_or_create(
+                        nom=institution_data['nom']
+                    )
+                    auteur.institutions.add(institution)
+                instance.auteurs.add(auteur)
+        
+        if references_data:
+            instance.references_bibliographique.clear()
+            for reference_data in references_data:
+                reference, created = ReferenceBibliographique.objects.get_or_create(
+                    nom=reference_data['nom']
+                )
+                instance.references_bibliographique.add(reference)
+        
         return instance
