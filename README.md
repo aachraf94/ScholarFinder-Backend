@@ -1,5 +1,20 @@
+# ScholarFinder – Backend
+
+![Django 5.0](https://img.shields.io/badge/Django%205.0-092E20?logo=django&logoColor=white)
+![Elasticsearch](https://img.shields.io/badge/Elasticsearch-005571?logo=elasticsearch&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 ## Project Overview
 An intuitive web platform allowing users to browse and discover scientific articles with ease. Users can filter results, view article details, including full-text in text and PDF formats, and save their favorite articles. Administrators can manage moderators and initiate uploads of scientific articles from PDF files. Subsequently, moderators can verify and correct information extracted from the PDF articles.
+
+## Features
+
+- Search of scientific articles with Elasticsearch, and filters
+- Import of PDF articles from Google Drive, with information extracted by GROBID
+- Moderation: review and correction of the extracted information
+- Favorite articles, and JWT authentication with user, moderator and administrator roles
+- API documentation with Swagger
 
 # Getting Started
 ## Prerequisites
@@ -14,8 +29,8 @@ An intuitive web platform allowing users to browse and discover scientific artic
 1-Clone the repository.
 
 ```bash
-git clone https://github.com/khaledbenmachiche/tp_igl_backend
-cd tp_igl_backend
+git clone https://github.com/aachraf94/ScholarFinder-Backend.git
+cd ScholarFinder-Backend
 ```
 2-Install dependencies.
 
@@ -94,3 +109,12 @@ git push origin feature/my-feature
   ```bash
   pip freeze > requirements.txt
   ```
+
+## Authors
+
+Team project of the software engineering course (IGL) at ESI Algiers:
+[Khaled Benmachiche](https://github.com/khaledbenmachiche), [Araar-Taha](https://github.com/Araar-Taha), [Ahmed Amine Guerraiche](https://github.com/aminetech26) and [Achraf Abdelkebir](https://github.com/aachraf94)
+
+## License
+
+[MIT](LICENSE)
